@@ -24,6 +24,34 @@
   const levelDoneEl = document.getElementById('levelDone');
   const finalCoinsEl = document.getElementById('finalCoins');
   const replayBtn = document.getElementById('replayBtn');
+  const homeScreenEl = document.getElementById('homeScreen');
+  const homeLevelEl = document.getElementById('homeLevel');
+  const homeCoinsEl = document.getElementById('homeCoins');
+  const homeSaveHintEl = document.getElementById('homeSaveHint');
+  const playBtn = document.getElementById('playBtn');
+  const homeBtn = document.getElementById('homeBtn');
+  const resetProgressBtn = document.getElementById('resetProgressBtn');
+  const charPickerEl = document.getElementById('charPicker');
+  const worldMapCanvas = document.getElementById('worldMapCanvas');
+
+  // ---------- LocalStorage Save / Resume ----------
+  const SAVE_KEY = 'hardik_village_save_v8';
+  function loadSave() {
+    try {
+      const raw = localStorage.getItem(SAVE_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) {
+      return null;
+    }
+  }
+  function writeSave(data) {
+    try {
+      localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+    } catch (e) {}
+  }
+  const savedState = loadSave();
+  let gameStarted = false;
+  let selectedCharType = (savedState && savedState.charType) ? savedState.charType : 'man';
 
   let renderer;
   try {
@@ -110,40 +138,128 @@
     return c;
   }
 
-  // ---------- Riverside Village Layout ----------
-  // Mother's small hut (will upgrade to a big pucca house at level end!)
+  // ---------- Helper: Remove auto-generated trees inside village/farm clear zones ----------
+  function clearTreesInRect(x1, z1, x2, z2) {
+    land.group.traverse((obj) => {
+      if (obj.isInstancedMesh && obj.count > 0) {
+        const m = new THREE.Matrix4();
+        const pos = new THREE.Vector3();
+        let changed = false;
+        for (let i = 0; i < obj.count; i++) {
+          obj.getMatrixAt(i, m);
+          pos.setFromMatrixPosition(m);
+          if (pos.x >= x1 && pos.x <= x2 && pos.z >= z1 && pos.z <= z2) {
+            m.makeScale(0, 0, 0);
+            obj.setMatrixAt(i, m);
+            changed = true;
+          }
+        }
+        if (changed) obj.instanceMatrix.needsUpdate = true;
+      }
+    });
+  }
+
+  // Clear unwanted trees from the Village 1 center & Sister's farm field
+  clearTreesInRect(-74, -22, -26, 26);
+
+  // ---------- Village 1 Internal Dirt Road (कच्चा रास्ता — सिर्फ़ गाँव में) ----------
+  function addDirtSegment(x1, z1, x2, z2, width = 3.2) {
+    const dx = x2 - x1;
+    const dz = z2 - z1;
+    const len = Math.hypot(dx, dz);
+    const steps = Math.max(4, Math.ceil(len / 2.0));
+    const roadMat = mat(0xc2a375, 0.96);
+    const edgeMat = mat(0xa6875a, 0.98);
+    const segLen = len / steps + 0.35;
+    const angle = Math.atan2(dx, dz);
+
+    for (let i = 0; i < steps; i++) {
+      const t = (i + 0.5) / steps;
+      const sx = x1 + dx * t;
+      const sz = z1 + dz * t;
+      const sy = land.heightAt(sx, sz);
+
+      const seg = new THREE.Mesh(new THREE.BoxGeometry(width, 0.08, segLen), roadMat);
+      seg.position.set(sx, sy + 0.02, sz);
+      seg.rotation.y = angle;
+      seg.receiveShadow = true;
+      scene.add(seg);
+
+      const border = new THREE.Mesh(new THREE.BoxGeometry(width + 0.45, 0.04, segLen), edgeMat);
+      border.position.set(sx, sy + 0.005, sz);
+      border.rotation.y = angle;
+      border.receiveShadow = true;
+      scene.add(border);
+    }
+  }
+
+  // Dirt road ONLY inside the village (Main lane + Shop cross lane)
+  // Does NOT go to Papa's forest or Sister's farm field
+  addDirtSegment(-66, 2, -32, 2, 3.4);   // East-West village main lane
+  addDirtSegment(-42, -11, -42, 16, 3.0); // North-South lane passing Brother's shop & houses
+
+  // ---------- Riverside Village Layout (13 Houses) ----------
+  // 1) Mother's small hut (upgrades to a big pucca house at level end!)
   const HOME_X = -52;
-  const HOME_Z = 10;
+  const HOME_Z = 9;
   const smallHome = placeHouse('hut', HOME_X, HOME_Z, Math.PI * 0.5, { wall: 0xc89564, roof: 0xd0a84e }, 2.7);
   const bigHome = placeHouse('puccaHouse', HOME_X, HOME_Z, Math.PI * 0.5, { wall: 0xffe5b4, roof: 0xc44536, scale: 1.05 }, 0);
   bigHome.group.visible = false;
+  const houseParts = [];
   let houseBuildingAnim = false;
   let houseBuildT = 0;
 
-  // Brother's Shop (दुकान)
+  function prepareHouseParts() {
+    houseParts.length = 0;
+    const raw = [];
+    bigHome.group.traverse((obj) => {
+      if (obj.isMesh) raw.push(obj);
+    });
+    // Sort bottom-to-top so foundation/walls appear first, then doors/windows, then roof
+    raw.sort((a, b) => a.position.y - b.position.y);
+    raw.forEach((m, idx) => {
+      houseParts.push({
+        mesh: m,
+        origPos: m.position.clone(),
+        origScale: m.scale.clone(),
+        delay: (idx / Math.max(1, raw.length)) * 0.65
+      });
+      m.scale.set(0.001, 0.001, 0.001);
+      m.position.y = m.position.y + 1.4;
+    });
+  }
+
+  // 2) Brother's Shop (दुकान)
   const SHOP_X = -38;
-  const SHOP_Z = -10;
+  const SHOP_Z = -8;
   const shop = placeHouse('puccaHouse', SHOP_X, SHOP_Z, 0, { wall: 0xf4c96b, roof: 0xc44536, scale: 1.05 }, 3.8);
   const awning = addProp(new THREE.BoxGeometry(5.8, 0.2, 1.8), mat(0xe8583d, 0.6), shop.group, 0, 2.75, 2.9);
   awning.rotation.x = 0.22;
   const signBoard = addProp(new THREE.BoxGeometry(3.4, 0.75, 0.16), mat(0x17324a, 0.5), shop.group, 0, 3.65, 2.35);
   addProp(new THREE.BoxGeometry(3.1, 0.5, 0.05), mat(0xffd166, 0.4), signBoard, 0, 0, 0.08);
 
-  // Additional village houses to make it feel like a lively village
-  placeHouse('kutchaHouse', -57, -8, Math.PI * 0.15, { wall: 0xc28a58, roof: 0xa9482c }, 3.2);
-  placeHouse('kutchaHouse', -38, 17, Math.PI, { wall: 0xb9814f, roof: 0x9e4228 }, 3.2);
-  placeHouse('puccaHouse', -70, -6, Math.PI * 0.45, { wall: 0xe6ccb2, roof: 0x6d597a, scale: 0.9 }, 3.5);
-  placeHouse('hut', -68, 14, Math.PI * 0.75, { wall: 0xbc8a5f, roof: 0xc9a227 }, 2.6);
-  placeHouse('kutchaHouse', -24, -22, -Math.PI * 0.2, { wall: 0xc28a58, roof: 0xa9482c }, 3.2);
+  // 3–13) 11 Additional Village Houses (Total 13 houses in Village 1)
+  placeHouse('kutchaHouse', -50, -7, 0, { wall: 0xc28a58, roof: 0xa9482c }, 3.1);
+  placeHouse('puccaHouse', -60, -7, 0, { wall: 0xe6ccb2, roof: 0x6d597a, scale: 0.88 }, 3.4);
+  placeHouse('hut', -68, -6, Math.PI * 0.15, { wall: 0xbc8a5f, roof: 0xc9a227 }, 2.6);
+  placeHouse('kutchaHouse', -32, -8, -Math.PI * 0.1, { wall: 0xb9814f, roof: 0x9e4228 }, 3.0);
 
-  // Vehicles
-  placeVehicle('autoRickshaw', -45, -1, Math.PI * 0.45, {}, 1.6);
-  placeVehicle('tractor', -63, 7, Math.PI * 0.1, {}, 2.0);
-  placeVehicle('car', -48, 22, Math.PI * 0.5, { color: 0x2e86ab }, 2.0);
+  placeHouse('kutchaHouse', -36, 9, Math.PI, { wall: 0xb9814f, roof: 0x9e4228 }, 3.1);
+  placeHouse('hut', -46, 14, Math.PI * 0.9, { wall: 0xc89564, roof: 0xd0a84e }, 2.5);
+  placeHouse('puccaHouse', -61, 9, Math.PI * 0.5, { wall: 0xdde5b6, roof: 0xbc4749, scale: 0.85 }, 3.3);
+  placeHouse('kutchaHouse', -69, 9, Math.PI * 0.65, { wall: 0xc28a58, roof: 0xa9482c }, 3.0);
+  placeHouse('hut', -35, 16, Math.PI * 0.85, { wall: 0xbc8a5f, roof: 0xc9a227 }, 2.5);
+  placeHouse('kutchaHouse', -53, -15, 0, { wall: 0xc28a58, roof: 0xa9482c }, 3.0);
+  placeHouse('puccaHouse', -64, -15, 0, { wall: 0xf2e9e4, roof: 0x4a4e69, scale: 0.85 }, 3.3);
+
+  // Vehicles neatly parked in front of separate village houses (not blocking the dirt road)
+  placeVehicle('autoRickshaw', -32, -4.4, Math.PI * 0.5, {}, 1.5);          // outside house (-32, -8)
+  placeVehicle('tractor', -60, -3.0, Math.PI * 0.5, {}, 1.9);               // outside pucca house (-60, -7)
+  placeVehicle('car', -61, 12.6, Math.PI * 0.5, { color: 0x2e86ab }, 1.9);  // outside pucca house (-61, 9)
 
   // ---------- Key Family NPCs ----------
   // Mother (माँ) standing outside the small hut
-  const mom = placeChar('woman', HOME_X + 3.6, HOME_Z + 0.5, Math.PI * 0.5, { shirt: 0xd65db1, pants: 0xd65db1, scale: 0.95 });
+  const mom = placeChar('woman', HOME_X + 3.4, HOME_Z - 1.2, Math.PI * 0.4, { shirt: 0xd65db1, pants: 0xd65db1, scale: 0.95 });
 
   // Brother (भाई) — starts inside the shop, walks out when player approaches
   const BRO_IN_POS = new THREE.Vector3(SHOP_X, land.heightAt(SHOP_X, SHOP_Z + 2.2), SHOP_Z + 2.2);
@@ -168,24 +284,46 @@
   const bobber = addProp(new THREE.SphereGeometry(0.14, 12, 10), mat(0xe63946, 0.3), rodGroup, 0, -1.35, 4.35);
   addProp(new THREE.CylinderGeometry(0.32, 0.26, 0.45, 14), mat(0x3a86ff, 0.45), scene, DADA_X - 0.8, land.heightAt(DADA_X - 0.8, DADA_Z + 0.6) + 0.22, DADA_Z + 0.6);
 
-  // Sister (बहन) working in the farm field
-  const FARM_X = -58;
+  // Sister (बहन) working in the ground-conforming farm field (NO tree inside, NO road)
+  const FARM_X = -60;
   const FARM_Z = 21;
-  const farmGroup = new THREE.Group();
-  farmGroup.position.set(FARM_X, land.heightAt(FARM_X, FARM_Z), FARM_Z);
-  scene.add(farmGroup);
-  addProp(new THREE.BoxGeometry(11, 0.14, 8.5), mat(0x8a5d38, 0.95), farmGroup, 0, 0.06, 0);
+  const farmMatSoil = mat(0x8a5d38, 0.95);
   const cropMat = mat(0x4f9d3a, 0.85);
-  for (let r = -3; r <= 3; r += 1.5) {
-    for (let c = -4.2; c <= 4.2; c += 1.15) {
-      addProp(new THREE.ConeGeometry(0.28, 0.85, 6), cropMat, farmGroup, c, 0.48, r);
+  // Build farm bed from terrain-aligned tiles so it sits flush with the playground
+  for (let fx = -4.5; fx <= 4.5; fx += 1.5) {
+    for (let fz = -3.0; fz <= 3.0; fz += 1.5) {
+      const tx = FARM_X + fx;
+      const tz = FARM_Z + fz;
+      const ty = land.heightAt(tx, tz);
+      addProp(new THREE.BoxGeometry(1.56, 0.14, 1.56), farmMatSoil, scene, tx, ty + 0.03, tz);
+      if (Math.abs(fx) <= 3.8 && Math.abs(fz) <= 2.4) {
+        addProp(new THREE.ConeGeometry(0.28, 0.82, 6), cropMat, scene, tx, ty + 0.45, tz);
+      }
     }
   }
   const sister = placeChar('woman', FARM_X + 0.5, FARM_Z - 0.5, Math.PI * 0.25, { shirt: 0x3b8ea5, pants: 0x3b8ea5, scale: 0.95 });
 
-  // Father (पापा) chopping wood near the forest edge
-  const PAPA_X = -27.5;
-  const PAPA_Z = -13.5;
+  // Father (पापा) chopping wood in the FOREST zone away from the river (NO road goes here)
+  const PAPA_X = -46;
+  const PAPA_Z = -34;
+  // Add a small cluster of dense forest trees around Papa so it clearly looks like a forest
+  function addForestTree(tx, tz, s = 1.0) {
+    const ty = land.heightAt(tx, tz);
+    const tg = new THREE.Group();
+    tg.position.set(tx, ty, tz);
+    addProp(new THREE.CylinderGeometry(0.28 * s, 0.36 * s, 2.2 * s, 8), mat(0x6d4a2c, 0.9), tg, 0, 1.1 * s, 0);
+    addProp(new THREE.ConeGeometry(1.6 * s, 3.2 * s, 8), mat(0x2d6a4f, 0.85), tg, 0, 3.0 * s, 0);
+    addProp(new THREE.ConeGeometry(1.2 * s, 2.5 * s, 8), mat(0x40916c, 0.85), tg, 0, 4.3 * s, 0);
+    scene.add(tg);
+    colliders.push({ x: tx, z: tz, r: 0.65 * s });
+  }
+  addForestTree(PAPA_X - 4.5, PAPA_Z - 2.0, 1.2);
+  addForestTree(PAPA_X + 4.8, PAPA_Z - 3.2, 1.1);
+  addForestTree(PAPA_X - 2.2, PAPA_Z - 5.5, 1.35);
+  addForestTree(PAPA_X + 3.2, PAPA_Z - 6.0, 1.0);
+  addForestTree(PAPA_X - 6.0, PAPA_Z + 2.5, 1.05);
+  addForestTree(PAPA_X + 6.5, PAPA_Z + 1.8, 1.15);
+
   const papa = placeChar('man', PAPA_X, PAPA_Z, Math.PI * 0.5, { shirt: 0x4a7c59, pants: 0x5c4033, scale: 0.98 });
   const stumpY = land.heightAt(PAPA_X + 1.1, PAPA_Z);
   addProp(new THREE.CylinderGeometry(0.45, 0.55, 0.7, 12), mat(0x6d4a2c, 0.9), scene, PAPA_X + 1.1, stumpY + 0.35, PAPA_Z);
@@ -199,7 +337,7 @@
   addProp(new THREE.CylinderGeometry(0.035, 0.04, 1.15, 8), mat(0x8d5524, 0.65), axePivot, 0, 0.45, 0.25).rotation.x = 0.5;
   addProp(new THREE.BoxGeometry(0.08, 0.32, 0.28), mat(0xb8c0c8, 0.35), axePivot, 0, 0.92, 0.55);
 
-  // ---------- Walking Villagers (go to & from the shop, stop if player blocks them) ----------
+  // ---------- Walking Villagers (walk along the village dirt road) ----------
   const villagers = [];
   function createWalker(charName, opts, waypoints, speed, carryColor) {
     const c = placeChar(charName, waypoints[0].x, waypoints[0].z, 0, opts);
@@ -216,37 +354,170 @@
   }
 
   createWalker('man', { shirt: 0x9b5de5, pants: 0x3a3a52, scale: 0.92 }, [
-    { x: -38, z: -2.0 },
-    { x: -38, z: 12.0 },
-    { x: -50, z: 12.0 },
-    { x: -50, z: 0.0 }
-  ], 2.2, 0xe09f3e); // carrying parcel from shop
+    { x: -42, z: -3.5 },
+    { x: -42, z: 2.0 },
+    { x: -58, z: 2.0 },
+    { x: -42, z: 2.0 }
+  ], 2.2, 0xe09f3e); // carrying parcel from shop along dirt road
 
   createWalker('child', { shirt: 0xffc83d, pants: 0x3c8d7a }, [
-    { x: -55, z: -2.0 },
-    { x: -38, z: -2.0 },
-    { x: -34, z: 5.0 },
-    { x: -45, z: 5.0 }
+    { x: -64, z: 2.0 },
+    { x: -34, z: 2.0 }
   ], 2.5, null);
 
   createWalker('policeman', { scale: 0.94 }, [
-    { x: -32, z: -8.0 },
-    { x: -32, z: 10.0 },
-    { x: -43, z: 10.0 },
-    { x: -43, z: -4.0 }
+    { x: -42, z: 14.0 },
+    { x: -42, z: -3.0 }
   ], 1.8, null);
 
   // Animals
-  placeChar('cow', -51, 3.5, Math.PI * 0.75);
-  placeChar('dog', -33, -5.5, Math.PI * 0.2);
-  placeChar('hen', -46, 13, 0);
-  placeChar('hen', -44.2, 14.2, Math.PI * 0.6);
+  placeChar('cow', -55, 5.5, Math.PI * 0.75);
+  placeChar('dog', -36, 1.5, Math.PI * 0.2);
+  placeChar('hen', -46, 10.5, 0);
+  placeChar('hen', -44.2, 11.4, Math.PI * 0.6);
+
+  // ---------- 7 Villages, Curved Paved Road Network & Concrete Bridge ----------
+  const EXTRA_VILLAGES = [
+    { name: 'गाँव 1 (मुख्य)', x: -50, z: 2, primary: true },
+    { name: 'गाँव 2 (उत्तर)', x: -125, z: -115 },
+    { name: 'गाँव 3 (पश्चिम)', x: -165, z: 25 },
+    { name: 'गाँव 4 (दक्षिण)', x: -115, z: 145 },
+    { name: 'गाँव 5 (पूर्वी घाट)', x: 85, z: 8 },
+    { name: 'गाँव 6 (पूर्व-उत्तर)', x: 140, z: -125 },
+    { name: 'गाँव 7 (पूर्व-दक्षिण)', x: 130, z: 140 }
+  ];
+
+  // Clear trees & place houses for villages 2–7 (Village 1 is already built above)
+  for (let vIdx = 1; vIdx < EXTRA_VILLAGES.length; vIdx++) {
+    const v = EXTRA_VILLAGES[vIdx];
+    clearTreesInRect(v.x - 18, v.z - 16, v.x + 18, v.z + 16);
+    placeHouse('puccaHouse', v.x - 8, v.z - 6, 0, { wall: 0xf4c96b, roof: 0xc44536, scale: 0.92 }, 3.3);
+    placeHouse('kutchaHouse', v.x + 8, v.z - 5, Math.PI * 0.1, { wall: 0xc28a58, roof: 0xa9482c }, 3.0);
+    placeHouse('hut', v.x - 9, v.z + 7, Math.PI * 0.8, { wall: 0xc89564, roof: 0xd0a84e }, 2.5);
+    placeHouse('puccaHouse', v.x + 7, v.z + 7, Math.PI, { wall: 0xe6ccb2, roof: 0x6d597a, scale: 0.88 }, 3.2);
+  }
+
+  // Concrete Bridge across the river (wide enough for cars & tractors!)
+  const BRIDGE_Z = 0;
+  const BRIDGE_X1 = -26;
+  const BRIDGE_X2 = 26;
+  const BRIDGE_W = 8.4;
+  const bridgeGroup = new THREE.Group();
+  const concreteMat = mat(0xb8c0c8, 0.82);
+  const railMat = mat(0xe5e9ec, 0.7);
+  const asphaltMat = mat(0x4a4e54, 0.9);
+  const stripeMat = mat(0xffd166, 0.5);
+
+  const bLen = BRIDGE_X2 - BRIDGE_X1;
+  const bBaseY = Math.max(land.heightAt(BRIDGE_X1, BRIDGE_Z), land.heightAt(BRIDGE_X2, BRIDGE_Z)) + 0.55;
+  const bSteps = 18;
+  for (let i = 0; i < bSteps; i++) {
+    const t0 = i / bSteps;
+    const t1 = (i + 1) / bSteps;
+    const tm = (t0 + t1) * 0.5;
+    const bx = BRIDGE_X1 + bLen * tm;
+    const arch = Math.sin(tm * Math.PI) * 1.35;
+    const by = bBaseY + arch;
+    const segLen = bLen / bSteps + 0.35;
+
+    // Concrete deck
+    addProp(new THREE.BoxGeometry(segLen, 0.65, BRIDGE_W), concreteMat, bridgeGroup, bx, by - 0.3, BRIDGE_Z);
+    // Asphalt road surface
+    addProp(new THREE.BoxGeometry(segLen, 0.08, BRIDGE_W - 1.2), asphaltMat, bridgeGroup, bx, by + 0.06, BRIDGE_Z);
+    // Center dashed yellow line
+    if (i % 2 === 0) {
+      addProp(new THREE.BoxGeometry(segLen * 0.55, 0.09, 0.24), stripeMat, bridgeGroup, bx, by + 0.07, BRIDGE_Z);
+    }
+    // Left & right concrete side walls / railings
+    addProp(new THREE.BoxGeometry(segLen, 0.95, 0.48), railMat, bridgeGroup, bx, by + 0.5, BRIDGE_Z - BRIDGE_W / 2 + 0.24);
+    addProp(new THREE.BoxGeometry(segLen, 0.95, 0.48), railMat, bridgeGroup, bx, by + 0.5, BRIDGE_Z + BRIDGE_W / 2 - 0.24);
+
+    // Bridge concrete pillars down into riverbed
+    if (i === 4 || i === 9 || i === 13) {
+      addProp(new THREE.BoxGeometry(1.1, 6.5, BRIDGE_W - 0.8), concreteMat, bridgeGroup, bx, by - 3.5, BRIDGE_Z);
+    }
+  }
+  scene.add(bridgeGroup);
+
+  function bridgeDeckY(x, z) {
+    if (x >= BRIDGE_X1 && x <= BRIDGE_X2 && Math.abs(z - BRIDGE_Z) <= BRIDGE_W / 2) {
+      const tm = (x - BRIDGE_X1) / bLen;
+      return bBaseY + Math.sin(tm * Math.PI) * 1.35 + 0.1;
+    }
+    return null;
+  }
+
+  // Helper: Draw a curved, terrain-following paved road (पक्की सड़क) using Catmull-Rom spline
+  const PAVED_PATHS = [
+    // West main curved road -> Concrete bridge -> East main curved road
+    [[-165, 25], [-115, 18], [-72, 2], [-32, 0], [-26, 0]],
+    [[26, 0], [52, 4], [85, 8], [125, -35], [140, -125]],
+    // West branches to Village 2 & Village 4
+    [[-72, 2], [-96, -52], [-125, -115]],
+    [[-72, 2], [-88, 72], [-115, 145]],
+    // East branch to Village 7
+    [[85, 8], [108, 68], [130, 140]]
+  ];
+
+  function addCurvedPavedRoad(pts, width = 4.6) {
+    const curvePts = pts.map((p) => new THREE.Vector3(p[0], 0, p[1]));
+    const curve = new THREE.CatmullRomCurve3(curvePts);
+    const len = curve.getLength();
+    const steps = Math.max(10, Math.ceil(len / 3.2));
+    const sampled = curve.getPoints(steps);
+
+    for (let i = 0; i < sampled.length - 1; i++) {
+      const a = sampled[i];
+      const b = sampled[i + 1];
+      const mx = (a.x + b.x) * 0.5;
+      const mz = (a.z + b.z) * 0.5;
+      const ay = land.heightAt(a.x, a.z);
+      const by = land.heightAt(b.x, b.z);
+      const my = (ay + by) * 0.5;
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const dy = by - ay;
+      const horiz = Math.hypot(dx, dz);
+      const segLen = Math.hypot(horiz, dy) + 0.45;
+      const yaw = Math.atan2(dx, dz);
+      const pitch = Math.atan2(dy, horiz);
+
+      const seg = new THREE.Mesh(new THREE.BoxGeometry(width, 0.14, segLen), asphaltMat);
+      seg.position.set(mx, my + 0.04, mz);
+      seg.rotation.order = 'YXZ';
+      seg.rotation.y = yaw;
+      seg.rotation.x = -pitch;
+      seg.receiveShadow = true;
+      scene.add(seg);
+
+      // Side shoulders (pavement border)
+      const edge = new THREE.Mesh(new THREE.BoxGeometry(width + 0.85, 0.07, segLen), concreteMat);
+      edge.position.set(mx, my + 0.015, mz);
+      edge.rotation.order = 'YXZ';
+      edge.rotation.y = yaw;
+      edge.rotation.x = -pitch;
+      edge.receiveShadow = true;
+      scene.add(edge);
+
+      // Dashed yellow center stripe
+      if (i % 2 === 0) {
+        const line = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.16, segLen * 0.55), stripeMat);
+        line.position.set(mx, my + 0.05, mz);
+        line.rotation.order = 'YXZ';
+        line.rotation.y = yaw;
+        line.rotation.x = -pitch;
+        scene.add(line);
+      }
+    }
+  }
+
+  PAVED_PATHS.forEach((p) => addCurvedPavedRoad(p, 4.6));
 
   // ---------- Player Character ----------
-  const player = ToonCharacters.create(THREE, 'man', { scale: 1.05 });
+  let player = ToonCharacters.create(THREE, selectedCharType, { scale: 1.05 });
   scene.add(player.group);
-  const START_X = -35;
-  const START_Z = 6;
+  const START_X = -42;
+  const START_Z = 5;
   player.group.position.set(START_X, land.heightAt(START_X, START_Z), START_Z);
   player.group.rotation.y = Math.PI * 1.1;
 
@@ -255,7 +526,7 @@
   arrowGroup.position.set(0, 3.1, 0);
   player.group.add(arrowGroup);
   const arrowMat = new THREE.MeshStandardMaterial({ color: toLinear(0xffb703), emissive: toLinear(0xfb8500), emissiveIntensity: 0.45, roughness: 0.3 });
-  const arrowShaft = addProp(new THREE.BoxGeometry(0.18, 0.14, 0.75), arrowMat, arrowGroup, 0, 0, 0);
+  addProp(new THREE.BoxGeometry(0.18, 0.14, 0.75), arrowMat, arrowGroup, 0, 0, 0);
   const arrowHead = addProp(new THREE.ConeGeometry(0.32, 0.6, 8), arrowMat, arrowGroup, 0, 0, 0.6);
   arrowHead.rotation.x = Math.PI / 2;
 
@@ -292,6 +563,133 @@
       carryBadgeEl.textContent = '🌾 अनाज ले जा रहे हैं';
     }
     carryBadgeEl.hidden = false;
+  }
+
+  // ---------- Sound Effects (Web Audio API) ----------
+  let audioCtx = null;
+  function getAudio() {
+    if (!audioCtx && (window.AudioContext || window.webkitAudioContext)) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    if (audioCtx && audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+    return audioCtx;
+  }
+
+  function playCoinSound() {
+    const ctx = getAudio();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(880, now);
+    osc.frequency.exponentialRampToValueAtTime(1320, now + 0.12);
+    gain.gain.setValueAtTime(0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.26);
+  }
+
+  function playItemSound() {
+    const ctx = getAudio();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(420, now);
+    osc.frequency.exponentialRampToValueAtTime(660, now + 0.16);
+    gain.gain.setValueAtTime(0.15, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.23);
+  }
+
+  function playBuildSound() {
+    const ctx = getAudio();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [330, 440, 554, 660].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.18);
+      gain.gain.setValueAtTime(0.14, now + idx * 0.18);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.18 + 0.28);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + idx * 0.18);
+      osc.stop(now + idx * 0.18 + 0.3);
+    });
+  }
+
+  // ---------- Flying Coin / Item Transfer Animations ----------
+  const flyingFX = [];
+  const coinGeo = new THREE.CylinderGeometry(0.18, 0.18, 0.05, 14);
+  const coinMat = new THREE.MeshStandardMaterial({
+    color: toLinear(0xffd166),
+    emissive: toLinear(0xf5b700),
+    emissiveIntensity: 0.75,
+    roughness: 0.25,
+    metalness: 0.5
+  });
+
+  function spawnCoinBurst(fromObj, toObj, count = 5) {
+    playCoinSound();
+    for (let i = 0; i < count; i++) {
+      const m = new THREE.Mesh(coinGeo, coinMat);
+      m.rotation.z = Math.PI / 2;
+      m.position.set(fromObj.position.x, fromObj.position.y + 1.8, fromObj.position.z);
+      scene.add(m);
+      flyingFX.push({
+        mesh: m,
+        from: fromObj.position.clone().add(new THREE.Vector3(0, 1.8, 0)),
+        to: toObj.position.clone().add(new THREE.Vector3(0, 1.6, 0)),
+        t: -i * 0.12,
+        dur: 0.65,
+        arc: 1.6 + (i % 3) * 0.35,
+        spin: true
+      });
+    }
+  }
+
+  function makeMiniItemMesh(kind) {
+    const grp = new THREE.Group();
+    if (kind === 'wood') {
+      const lm = mat(0x7f5539, 0.8);
+      const l = addProp(new THREE.CylinderGeometry(0.11, 0.11, 0.75, 8), lm, grp, 0, 0, 0);
+      l.rotation.z = Math.PI / 2;
+    } else if (kind === 'fish') {
+      const body = addProp(new THREE.SphereGeometry(0.2, 10, 8), mat(0x2a9d8f, 0.35), grp, 0, 0, 0);
+      body.scale.set(1.5, 0.7, 0.45);
+    } else {
+      addProp(new THREE.CylinderGeometry(0.18, 0.22, 0.45, 10), mat(0xd4a373, 0.9), grp, 0, 0, 0);
+      addProp(new THREE.ConeGeometry(0.24, 0.32, 8), mat(0x4f9d3a, 0.8), grp, 0, 0.32, 0);
+    }
+    return grp;
+  }
+
+  function spawnItemTransfer(fromObj, toObj, kind, onArrive) {
+    playItemSound();
+    const m = makeMiniItemMesh(kind);
+    m.position.set(fromObj.position.x, fromObj.position.y + 1.5, fromObj.position.z);
+    scene.add(m);
+    flyingFX.push({
+      mesh: m,
+      from: fromObj.position.clone().add(new THREE.Vector3(0, 1.5, 0)),
+      to: toObj.position.clone().add(new THREE.Vector3(0, 1.5, 0)),
+      t: 0,
+      dur: 0.7,
+      arc: 1.9,
+      spin: false,
+      onArrive
+    });
   }
 
   // ---------- Story & Question Bank ----------
@@ -346,15 +744,179 @@
   let levelFinished = false;
   let speechObj = null;
 
+  function persistGame() {
+    writeSave({
+      coins,
+      queue,
+      currentStep,
+      carriedItem,
+      extraRoundsLeft,
+      charType: selectedCharType,
+      level: 1,
+      levelFinished,
+      px: player.group.position.x,
+      pz: player.group.position.z
+    });
+  }
+
   function setTask(step) {
     currentStep = step;
     taskTextEl.textContent = STEP_LABELS[step] || 'गाँव में घूमें';
   }
+
+  // Restore saved progress from localStorage if available
+  if (savedState && Array.isArray(savedState.queue) && savedState.queue.length > 0 && !savedState.levelFinished) {
+    coins = savedState.coins || 0;
+    coinCountEl.textContent = coins;
+    queue = savedState.queue;
+    extraRoundsLeft = typeof savedState.extraRoundsLeft === 'number' ? savedState.extraRoundsLeft : 2;
+    if (typeof savedState.px === 'number' && typeof savedState.pz === 'number') {
+      player.group.position.set(savedState.px, land.heightAt(savedState.px, savedState.pz), savedState.pz);
+    }
+    if (savedState.carriedItem) setCarriedItem(savedState.carriedItem);
+    currentStep = queue[0];
+    playBtn.textContent = '▶ जहाँ छोड़ा था वहीं से खेलें';
+    homeSaveHintEl.textContent = `सेव मिला: लेवल 1 • ${coins} सिक्के`;
+  }
   setTask(currentStep);
+  homeCoinsEl.textContent = coins;
+  homeLevelEl.textContent = 'लेवल 1';
+
+  // Character Picker logic
+  function swapPlayerCharacter(newType) {
+    if (newType === selectedCharType) return;
+    const pos = player.group.position.clone();
+    const rotY = player.group.rotation.y;
+    player.group.remove(arrowGroup);
+    player.group.remove(backpackSlot);
+    scene.remove(player.group);
+
+    selectedCharType = newType;
+    player = ToonCharacters.create(THREE, selectedCharType, { scale: 1.05 });
+    player.group.position.copy(pos);
+    player.group.rotation.y = rotY;
+    player.group.add(arrowGroup);
+    player.group.add(backpackSlot);
+    scene.add(player.group);
+    persistGame();
+  }
+
+  Array.from(charPickerEl.querySelectorAll('.char-btn')).forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.char === selectedCharType);
+    btn.addEventListener('click', () => {
+      Array.from(charPickerEl.querySelectorAll('.char-btn')).forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      swapPlayerCharacter(btn.dataset.char);
+    });
+  });
+
+  // Top-down Playground Map Renderer
+  function drawWorldMap() {
+    if (!worldMapCanvas) return;
+    const ctx = worldMapCanvas.getContext('2d');
+    const W = worldMapCanvas.width;
+    const H = worldMapCanvas.height;
+    const toMX = (x) => ((x + 220) / 440) * W;
+    const toMY = (z) => ((z + 200) / 400) * H;
+
+    // Terrain background
+    ctx.fillStyle = '#9fd37f';
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle contour hills
+    ctx.fillStyle = '#8bc46b';
+    ctx.beginPath(); ctx.ellipse(toMX(-130), toMY(-110), 60, 40, 0.3, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(toMX(135), toMY(120), 65, 45, -0.2, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(toMX(-46), toMY(-38), 34, 24, 0, 0, Math.PI * 2); ctx.fill();
+
+    // River winding north to south
+    ctx.strokeStyle = '#5bb5e0';
+    ctx.lineWidth = 22;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(toMX(0), 0);
+    ctx.bezierCurveTo(toMX(14), H * 0.32, toMX(-14), H * 0.68, toMX(0), H);
+    ctx.stroke();
+
+    // Paved curved roads
+    ctx.strokeStyle = '#4a4e54';
+    ctx.lineWidth = 5;
+    PAVED_PATHS.forEach((pts) => {
+      ctx.beginPath();
+      pts.forEach((p, idx) => {
+        if (idx === 0) ctx.moveTo(toMX(p[0]), toMY(p[1]));
+        else ctx.lineTo(toMX(p[0]), toMY(p[1]));
+      });
+      ctx.stroke();
+    });
+
+    // Concrete Bridge
+    ctx.fillStyle = '#e5e9ec';
+    ctx.strokeStyle = '#17324a';
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(toMX(BRIDGE_X1), toMY(BRIDGE_Z) - 5, toMX(BRIDGE_X2) - toMX(BRIDGE_X1), 10);
+    ctx.strokeRect(toMX(BRIDGE_X1), toMY(BRIDGE_Z) - 5, toMX(BRIDGE_X2) - toMX(BRIDGE_X1), 10);
+
+    // 7 Villages markers
+    EXTRA_VILLAGES.forEach((v) => {
+      const mx = toMX(v.x);
+      const my = toMY(v.z);
+      ctx.fillStyle = v.primary ? '#e8583d' : '#ffd166';
+      ctx.strokeStyle = '#17324a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(mx, my, v.primary ? 8 : 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#17324a';
+      ctx.font = 'bold 10px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(v.name, mx, my - 10);
+    });
+
+    // Player live marker
+    const pmx = toMX(player.group.position.x);
+    const pmy = toMY(player.group.position.z);
+    ctx.fillStyle = '#2e86ab';
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(pmx, pmy, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+  drawWorldMap();
+
+  playBtn.addEventListener('click', () => {
+    gameStarted = true;
+    homeScreenEl.hidden = true;
+    joystickWrap.classList.remove('locked');
+  });
+
+  homeBtn.addEventListener('click', () => {
+    if (inDialogue) return;
+    persistGame();
+    homeCoinsEl.textContent = coins;
+    drawWorldMap();
+    gameStarted = false;
+    homeScreenEl.hidden = false;
+    joystickWrap.classList.add('locked');
+  });
+
+  resetProgressBtn.addEventListener('click', () => {
+    try { localStorage.removeItem(SAVE_KEY); } catch (e) {}
+    location.reload();
+  });
+
+  // Start locked behind home screen until Play is clicked
+  joystickWrap.classList.add('locked');
 
   function addCoins(amount) {
     coins += amount;
     coinCountEl.textContent = coins;
+    homeCoinsEl.textContent = coins;
+    persistGame();
   }
 
   function advanceStep() {
@@ -369,6 +931,7 @@
       }
     }
     setTask(queue[0]);
+    persistGame();
   }
 
   function getNpcRef(step) {
@@ -433,6 +996,7 @@
     speechOptionsEl.hidden = true;
     speechOptionsEl.innerHTML = '';
     speechFeedbackEl.hidden = true;
+    speechCloud.classList.remove('is-question');
     speechCloud.hidden = false;
     speechObj = targetObj;
     positionCloudOver(targetObj);
@@ -445,6 +1009,7 @@
     speechFeedbackEl.hidden = true;
     speechOptionsEl.innerHTML = '';
     speechOptionsEl.hidden = false;
+    speechCloud.classList.add('is-question');
     speechCloud.hidden = false;
     speechObj = targetObj;
     positionCloudOver(targetObj);
@@ -514,7 +1079,8 @@
         const q = nextQuestion('papa');
         showQuestionBubble('पापा', q, papa.group, (earned) => {
           addCoins(earned);
-          setCarriedItem('wood');
+          spawnCoinBurst(papa.group, player.group, earned === 10 ? 5 : 3);
+          spawnItemTransfer(papa.group, player.group, 'wood', () => setCarriedItem('wood'));
           endDialogue();
           advanceStep();
         });
@@ -526,7 +1092,8 @@
         const q = nextQuestion('dada');
         showQuestionBubble('दादा जी', q, dada.group, (earned) => {
           addCoins(earned);
-          setCarriedItem('fish');
+          spawnCoinBurst(dada.group, player.group, earned === 10 ? 5 : 3);
+          spawnItemTransfer(dada.group, player.group, 'fish', () => setCarriedItem('fish'));
           endDialogue();
           advanceStep();
         });
@@ -538,7 +1105,8 @@
         const q = nextQuestion('sister');
         showQuestionBubble('बहन', q, sister.group, (earned) => {
           addCoins(earned);
-          setCarriedItem('crop');
+          spawnCoinBurst(sister.group, player.group, earned === 10 ? 5 : 3);
+          spawnItemTransfer(sister.group, player.group, 'crop', () => setCarriedItem('crop'));
           endDialogue();
           advanceStep();
         });
@@ -550,8 +1118,11 @@
       speakHindi(pMsg, () => {
         const q = nextQuestion('brother');
         showQuestionBubble('भाई', q, brother.group, (earned) => {
-          addCoins(earned);
+          const prevItem = carriedItem || 'wood';
           setCarriedItem(null);
+          spawnItemTransfer(player.group, brother.group, prevItem);
+          addCoins(earned);
+          spawnCoinBurst(brother.group, player.group, earned === 10 ? 5 : 3);
           endDialogue();
           advanceStep();
         });
@@ -564,18 +1135,21 @@
         levelFinished = true;
         houseBuildingAnim = true;
         houseBuildT = 0;
+        spawnCoinBurst(player.group, mom.group, 8);
+        playBuildSound();
         smallHome.group.visible = false;
         bigHome.group.visible = true;
-        bigHome.group.scale.set(0.1, 0.1, 0.1);
+        bigHome.group.scale.set(1, 1, 1);
+        prepareHouseParts();
         finalCoinsEl.textContent = coins;
         setTimeout(() => {
           levelDoneEl.hidden = false;
-        }, 1600);
+        }, 2400);
       });
     }
   }
 
-  replayBtn.onclick = () => location.reload();
+  replayBtn.onclick = () => { try { localStorage.removeItem(SAVE_KEY); } catch (e) {} location.reload(); };
 
   // ---------- Fixed Close Camera ----------
   const CAM_OFFSET = new THREE.Vector3(0, 4.8, 7.2);
@@ -678,7 +1252,7 @@
     const g = player.group;
     let moveFactor = 0;
 
-    if (!inDialogue && !levelFinished) {
+    if (gameStarted && !inDialogue && !levelFinished) {
       let ix = joystick.x + (keys['d'] || keys['arrowright'] ? 1 : 0) - (keys['a'] || keys['arrowleft'] ? 1 : 0);
       let iy = joystick.y + (keys['w'] || keys['arrowup'] ? 1 : 0) - (keys['s'] || keys['arrowdown'] ? 1 : 0);
       const inputMag = Math.hypot(ix, iy);
@@ -695,7 +1269,7 @@
         const nextX = Math.max(-WORLD_LIMIT, Math.min(WORLD_LIMIT, g.position.x + moveX * step));
         const nextZ = Math.max(-WORLD_LIMIT, Math.min(WORLD_LIMIT, g.position.z + moveZ * step));
 
-        if (!land.isWater(nextX, nextZ) && !hitsCollider(nextX, nextZ)) {
+        if ((!land.isWater(nextX, nextZ) || bridgeDeckY(nextX, nextZ) !== null) && !hitsCollider(nextX, nextZ)) {
           g.position.x = nextX;
           g.position.z = nextZ;
         } else if (!land.isWater(nextX, g.position.z) && !hitsCollider(nextX, g.position.z)) {
@@ -706,7 +1280,8 @@
       }
     }
 
-    g.position.y = land.heightAt(g.position.x, g.position.z);
+    const bY = bridgeDeckY(g.position.x, g.position.z);
+    g.position.y = bY !== null ? bY : land.heightAt(g.position.x, g.position.z);
 
     // Brother walks out of shop when player comes near during 'brother' step
     const distToShop = Math.hypot(g.position.x - SHOP_X, g.position.z - (SHOP_Z + 4.5));
@@ -726,7 +1301,7 @@
     }
 
     // Proximity trigger for active story NPC
-    if (!inDialogue && !levelFinished) {
+    if (gameStarted && !inDialogue && !levelFinished) {
       const targetNpc = getNpcRef(currentStep);
       if (targetNpc) {
         const dNpc = Math.hypot(g.position.x - targetNpc.group.position.x, g.position.z - targetNpc.group.position.z);
@@ -757,11 +1332,33 @@
       backpackSlot.scale.setScalar(s);
     }
 
-    // House building animation at level end
-    if (houseBuildingAnim && houseBuildT < 1) {
-      houseBuildT = Math.min(1, houseBuildT + dt * 0.75);
-      const ease = 1 - Math.pow(1 - houseBuildT, 3);
-      bigHome.group.scale.set(ease, ease, ease);
+    // Update flying coins / items animations
+    for (let i = flyingFX.length - 1; i >= 0; i--) {
+      const fx = flyingFX[i];
+      fx.t += dt;
+      if (fx.t < 0) continue;
+      const p = Math.min(1, fx.t / fx.dur);
+      const ease = 1 - Math.pow(1 - p, 2);
+      fx.mesh.position.lerpVectors(fx.from, fx.to, ease);
+      fx.mesh.position.y += Math.sin(p * Math.PI) * fx.arc;
+      if (fx.spin) fx.mesh.rotation.y += dt * 12;
+      if (p >= 1) {
+        scene.remove(fx.mesh);
+        if (fx.onArrive) fx.onArrive();
+        flyingFX.splice(i, 1);
+      }
+    }
+
+    // Multi-part house building animation at level end
+    if (houseBuildingAnim && houseBuildT < 1.2) {
+      houseBuildT += dt * 0.65;
+      for (let i = 0; i < houseParts.length; i++) {
+        const hp = houseParts[i];
+        const localT = Math.max(0, Math.min(1, (houseBuildT - hp.delay) / 0.35));
+        const ease = 1 - Math.pow(1 - localT, 3);
+        hp.mesh.scale.copy(hp.origScale).multiplyScalar(Math.max(0.001, ease));
+        hp.mesh.position.y = hp.origPos.y + (1 - ease) * 1.4;
+      }
     }
 
     // Walking villagers (stop if player stands in front of them)

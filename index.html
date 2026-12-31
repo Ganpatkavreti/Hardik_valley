@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
   <meta name="screen-orientation" content="landscape">
   <meta name="theme-color" content="#bfe3f5">
-  <title>Toon Village Valley — Story Game</title>
+  <title>हार्दिक का गाँव — Story Game</title>
   <link rel="manifest" href="manifest.json">
   <link rel="apple-touch-icon" href="icon-192.png">
   <link rel="stylesheet" href="style.css">
@@ -13,10 +13,61 @@
 <body>
   <div id="view"></div>
 
+  <!-- Home Page Overlay -->
+  <section id="homeScreen" class="home-screen">
+    <div class="home-card">
+      <div class="home-left">
+        <div class="home-brand">
+          <span class="home-badge">🌾 7 गाँव • पक्की सड़क • कंक्रीट पुल</span>
+          <h1>हार्दिक का गाँव</h1>
+        </div>
+
+        <div class="home-stats">
+          <div class="stat-box">
+            <span class="stat-label">लेवल</span>
+            <strong id="homeLevel">लेवल 1</strong>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">सिक्के</span>
+            <strong>🪙 <span id="homeCoins">0</span> / 80</strong>
+          </div>
+        </div>
+
+        <div class="char-picker-wrap">
+          <div class="section-title">अपना कैरेक्टर चुनें</div>
+          <div id="charPicker" class="char-picker">
+            <button type="button" class="char-btn active" data-char="man">👦 लड़का</button>
+            <button type="button" class="char-btn" data-char="woman">👧 लड़की</button>
+            <button type="button" class="char-btn" data-char="child">🧒 बच्चा</button>
+            <button type="button" class="char-btn" data-char="policeman">👮 पुलिस</button>
+            <button type="button" class="char-btn" data-char="king">🤴 राजा</button>
+          </div>
+        </div>
+
+        <div class="home-actions">
+          <button id="playBtn" type="button" class="play-btn">▶ खेल शुरू करें</button>
+          <button id="resetProgressBtn" type="button" class="reset-btn">रीसेट</button>
+        </div>
+        <p id="homeSaveHint" class="home-save-hint">प्रोग्रेस इस ब्राउज़र में अपने आप सेव रहती है।</p>
+      </div>
+
+      <div class="home-right">
+        <div class="map-header">
+          <span>🗺️ पूरा प्लेग्राउंड मैप (ऊपर से)</span>
+          <span class="map-legend">● 7 गाँव &nbsp; ▬ पक्की सड़क</span>
+        </div>
+        <canvas id="worldMapCanvas" width="380" height="380"></canvas>
+      </div>
+    </div>
+  </section>
+
   <!-- Top HUD -->
   <header class="hud-top">
     <div class="hud-left">
-      <h1>हार्दिक का गाँव</h1>
+      <div class="hud-title-row">
+        <h1>हार्दिक का गाँव</h1>
+        <button id="homeBtn" type="button" class="mini-home-btn" title="होम पेज">🏠</button>
+      </div>
       <p id="taskText">माँ के पास जाओ</p>
     </div>
     <div class="hud-right">
