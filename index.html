@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="hi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+  <meta name="screen-orientation" content="landscape">
+  <meta name="theme-color" content="#bfe3f5">
+  <title>Toon Village Valley — Story Game</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="view"></div>
+
+  <!-- Top HUD -->
+  <header class="hud-top">
+    <div class="hud-left">
+      <h1>हार्दिक का गाँव</h1>
+      <p id="taskText">माँ के पास जाओ</p>
+    </div>
+    <div class="hud-right">
+      <div class="coin-pill">🪙 <span id="coinCount">0</span> / 80</div>
+      <div id="carryBadge" class="carry-badge" hidden></div>
+    </div>
+  </header>
+
+  <p id="err" hidden></p>
+
+  <!-- Floating 3D-projected Speech Cloud -->
+  <div id="speechCloud" class="speech-cloud" hidden>
+    <div id="speechSpeaker" class="speech-speaker"></div>
+    <div id="speechText" class="speech-text"></div>
+    <div id="speechOptions" class="speech-options" hidden></div>
+    <div id="speechFeedback" class="speech-feedback" hidden></div>
+    <div class="cloud-tail"></div>
+  </div>
+
+  <!-- Level Complete Overlay -->
+  <div id="levelDone" class="level-done" hidden>
+    <div class="level-done-card">
+      <div class="done-emoji">🎉🏠🎉</div>
+      <h2>शाबाश! लेवल 1 पूरा हुआ</h2>
+      <p>आपने मेहनत से <strong><span id="finalCoins">80</span> सिक्के</strong> जमा किए और छोटा घर अब बड़ा पक्का घर बन गया!</p>
+      <button id="replayBtn" type="button">फिर से खेलें</button>
+    </div>
+  </div>
+
+  <!-- Single Virtual Joystick (Bottom-Left) -->
+  <div id="joystickWrap" class="joystick-wrap">
+    <div id="joystick" class="joystick-pad" tabindex="0" aria-label="Move character">
+      <div class="joystick-ring"></div>
+      <div class="joystick-knob"></div>
+    </div>
+  </div>
+
+  <!-- Rotate prompt for portrait mobile screens -->
+  <div id="rotateHint" class="rotate-hint" aria-hidden="true">
+    <div class="rotate-box">
+      <div class="rotate-icon">📱↻</div>
+      <p>कृपया अपना फ़ोन लैंडस्केप (आड़ा) घुमाएँ</p>
+    </div>
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="world-libs.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
